@@ -120,6 +120,11 @@ class ManagerBase {
         virtual void fitTestAlgebraic(Model *model, Table* algTable, double missingCard, const FitIntersectMap& map);
         virtual bool makeFitTable(Model *model);
         virtual bool makeFitTableIPF(Model *model);
+        // IPF on the projection onto the model's own variables, for directed variable-based models;
+        // false = not applicable, the caller fits over the full table as before
+        bool makeFitTableProjected(Model *model, Relation **rels, int relCount, int ivIndex, double delta2, double maxiter);
+        static void setProjectedFit(bool on);
+        static bool getProjectedFit();
         virtual bool makeFitTableAlgebraic(Model *model);
 
         // Expand a single tuple into all values of all missing variables, recursively

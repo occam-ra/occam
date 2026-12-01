@@ -1486,6 +1486,211 @@ bool ManagerBase::makeFitTableAlgebraic(Model* model) {
     return true;
 }
 
+#include <vector>
+#include <algorithm>
+
+// The projected fit can be switched off, to compare a build with itself:
+// ManagerBase::setProjectedFit(false), or the environment variable OCCAM_FULL_IPF set before the program starts.
+static bool projectedFitOn = true;
+void ManagerBase::setProjectedFit(bool on) { projectedFitOn = on; }
+bool ManagerBase::getProjectedFit() {
+    static const bool envOff = (getenv("OCCAM_FULL_IPF") != NULL);
+    return projectedFitOn && !envOff;
+}
+
+/*
+ * makeFitTableProjected - the fit of a directed variable-based model, without iterating over the full table.
+ *
+ * The model has the relation IV (all independent variables) and other relations.  Let U be the independent
+ * variables that occur in the other relations and Z the dependent variable.  makeFitTableIPF() starts from
+ * the expansion of IV, q(iv,z) = p(iv)/|Z|, and after every pass over a relation the table still has the form
+ *      q(iv,z) = p(iv) / p(u) * r(u,z)          u = the U state of iv,  r = the projection of q onto U and Z
+ * A pass over a relation other than IV multiplies r(u,z) by (relation's data value / projection of r); a pass
+ * over IV multiplies r(u,z) by p(u) / sum_z r(u,z).  So the iteration can be run on r, which has one cell per
+ * observed U state and DV state, and the full table is written once at the end.  The largest deviation of
+ * the IV pass, max |p(iv) - sum_z q(iv,z)|, is (largest p(iv) within u) * |1 - sum_z r(u,z) / p(u)|, so the
+ * stopping rule is the same too.
+ *
+ * makeFitTableIPF() drops a tuple whose value falls to DBL_EPSILON or below.  Here a cell is dropped only when
+ * its relation value or its projection is that small (the same test); if a value ever comes near that limit
+ * for another reason, this function gives up and returns false, and the full-table code does the fit.
+ */
+bool ManagerBase::makeFitTableProjected(Model *model, Relation **rels, int relCount, int ivIndex, double delta2,
+        double maxiter) {
+    const double NEAR_ZERO = 1e-13;
+    if (!getProjectedFit()) return false;
+    if (!varList->isDirected() || model->isStateBased()) return false;
+    const int ks = keysize;
+    const int nvars = varList->getVarCount();
+    const int dv = varList->getDV();
+    Relation *ivRel = rels[ivIndex];
+    if (ivRel->isStateBased() || !ivRel->isIndependentOnly() || ivRel->getVariableCount() != nvars - 1) return false;
+    Table *ivTable = ivRel->getTable();
+    if (ivTable == NULL) return false;
+    const long long nIV = ivTable->getTupleCount();
+    const int cardZ = varList->getVariable(dv)->cardinality;
+    if (nIV <= 0 || cardZ <= 0) return false;
+
+    //-- U: the independent variables that occur in the other relations
+    std::vector<char> inU(nvars, 0);
+    bool hasDV = false;
+    for (int r = 0; r < relCount; r++) {
+        if (r == ivIndex) continue;
+        Relation *rel = rels[r];
+        if (rel->isStateBased() || rel->getTable() == NULL) return false;
+        int *v = rel->getVariables();
+        int vc = rel->getVariableCount();
+        for (int i = 0; i < vc; i++) {
+            if (v[i] == dv) hasDV = true;
+            else inU[v[i]] = 1;
+        }
+    }
+    if (!hasDV) return false;
+    std::vector<int> uvars;
+    for (int i = 0; i < nvars; i++)
+        if (inU[i]) uvars.push_back(i);
+    std::vector<KeySegment> umask(ks);
+    Key::buildMask(umask.data(), ks, varList, uvars.data(), (int) uvars.size());
+
+    //-- the U state of every IV state: sort the IV tuples by their key masked to U
+    std::vector<KeySegment> mk((size_t) nIV * ks);
+    for (long long i = 0; i < nIV; i++) {
+        KeySegment *k = ivTable->getKey(i);
+        for (int s = 0; s < ks; s++) mk[(size_t) i * ks + s] = k[s] | umask[s];
+    }
+    std::vector<long long> order(nIV);
+    for (long long i = 0; i < nIV; i++) order[i] = i;
+    KeySegment *mkp = mk.data();
+    std::sort(order.begin(), order.end(), [mkp, ks](long long a, long long b) {
+        int c = Key::compareKeys(mkp + a * ks, mkp + b * ks, ks);
+        return c < 0 || (c == 0 && a < b);
+    });
+    std::vector<long long> iv2u(nIV);
+    std::vector<long long> urep;            // one IV tuple of each U state, for its key
+    for (long long n = 0; n < nIV; n++) {
+        long long i = order[n];
+        if (n == 0 || Key::compareKeys(mkp + order[n - 1] * ks, mkp + i * ks, ks) != 0) urep.push_back(i);
+        iv2u[i] = (long long) urep.size() - 1;
+    }
+    const long long nU = (long long) urep.size();
+    std::vector<double> pu(nU, 0.0), maxp(nU, 0.0), minp(nU, 2.0);
+    double denom = 0.0;
+    for (long long i = 0; i < nIV; i++) {
+        double p = ivTable->getValue(i);
+        if (!(p > NEAR_ZERO)) return false;
+        long long u = iv2u[i];
+        pu[u] += p;
+        if (p > maxp[u]) maxp[u] = p;
+        if (p < minp[u]) minp[u] = p;
+        denom += p;
+    }
+    denom *= cardZ;                         // the expansion of IV has |Z| tuples of value p(iv) per IV state
+
+    //-- r: one cell per U state and DV state; 0 = dropped
+    const size_t nCells = (size_t) nU * cardZ;
+    std::vector<double> rv(nCells);
+    for (long long u = 0; u < nU; u++)
+        for (int z = 0; z < cardZ; z++) rv[(size_t) u * cardZ + z] = pu[u] / denom;
+
+    //-- where each cell falls in the data table of each of the other relations (-1 = not there)
+    std::vector<std::vector<long long> > cell(relCount);
+    std::vector<std::vector<double> > proj(relCount);
+    std::vector<KeySegment> key(ks);
+    for (int r = 0; r < relCount; r++) {
+        if (r == ivIndex) continue;
+        Table *t = rels[r]->getTable();
+        KeySegment *mask = rels[r]->getMask();
+        cell[r].resize(nCells);
+        proj[r].resize((size_t) t->getTupleCount());
+        for (long long u = 0; u < nU; u++) {
+            for (int z = 0; z < cardZ; z++) {
+                for (int s = 0; s < ks; s++) key[s] = mkp[urep[u] * ks + s];
+                Key::setKeyValue(key.data(), ks, varList, dv, z);
+                for (int s = 0; s < ks; s++) key[s] |= mask[s];
+                cell[r][(size_t) u * cardZ + z] = t->indexOf(key.data());
+            }
+        }
+    }
+
+    //-- the iteration of makeFitTableIPF(), on r
+    int iter;
+    double error = 0.0;
+    for (iter = 0; iter < maxiter; iter++) {
+        error = 0.0;
+        for (int r = 0; r < relCount; r++) {
+            if (r == ivIndex) {
+                for (long long u = 0; u < nU; u++) {
+                    double *c = &rv[(size_t) u * cardZ];
+                    double sum = 0.0;
+                    bool any = false;
+                    for (int z = 0; z < cardZ; z++) {
+                        if (c[z] > 0.0) { sum += c[z]; any = true; }
+                    }
+                    if (!any) continue;
+                    double ratio = sum / pu[u];                 // projection of q onto an IV state = p(iv) * ratio
+                    if (!(minp[u] * ratio > NEAR_ZERO)) return false;
+                    error = fmax(error, maxp[u] * std::fabs(1.0 - ratio));
+                    for (int z = 0; z < cardZ; z++) {
+                        if (c[z] > 0.0) {
+                            c[z] = c[z] * pu[u] / sum;
+                            if (!(c[z] * minp[u] / pu[u] > NEAR_ZERO)) return false;
+                        }
+                    }
+                }
+            } else {
+                Table *t = rels[r]->getTable();
+                std::vector<long long> &cl = cell[r];
+                std::vector<double> &pr = proj[r];
+                std::fill(pr.begin(), pr.end(), 0.0);
+                for (size_t n = 0; n < nCells; n++) {
+                    if (rv[n] > 0.0 && cl[n] >= 0) pr[(size_t) cl[n]] += rv[n];
+                }
+                for (size_t n = 0; n < nCells; n++) {
+                    if (!(rv[n] > 0.0)) continue;
+                    double newValue = 0.0;
+                    long long j = cl[n];
+                    if (j >= 0) {
+                        double relValue = t->getValue(j);
+                        if (relValue > DBL_EPSILON) {
+                            double projValue = pr[(size_t) j];
+                            if (projValue > DBL_EPSILON) {
+                                newValue = rv[n] * relValue / projValue;
+                            }
+                            error = fmax(error, std::fabs(relValue - projValue));
+                        }
+                    }
+                    if (newValue > 0.0) {
+                        long long u = (long long) (n / cardZ);
+                        if (!(newValue * minp[u] / pu[u] > NEAR_ZERO)) return false;
+                    }
+                    rv[n] = newValue;
+                }
+            }
+        }
+        if (error < delta2) // check convergence
+            break;
+    }
+
+    //-- write the full table: q(iv,z) = p(iv) / p(u) * r(u,z)
+    fitTable1->reset(ks);
+    for (long long i = 0; i < nIV; i++) {
+        long long u = iv2u[i];
+        double f = ivTable->getValue(i) / pu[u];
+        ivTable->copyKey(i, key.data());
+        for (int z = 0; z < cardZ; z++) {
+            double v = rv[(size_t) u * cardZ + z];
+            if (v > 0.0) {
+                Key::setKeyValue(key.data(), ks, varList, dv, z);
+                fitTable1->addTuple(key.data(), f * v);
+            }
+        }
+    }
+    fitTable1->sort();
+    model->setAttribute(ATTRIBUTE_IPF_ITERATIONS, (double) iter);
+    model->setAttribute(ATTRIBUTE_IPF_ERROR, error);
+    return true;
+}
+
 bool ManagerBase::makeFitTableIPF(Model* model) {
     // For looped & SB models, proceed to solve with IPF.
     stateSpaceSize = (unsigned long long) ocDegreesOfFreedom(varList) + 1;
@@ -1495,19 +1700,7 @@ bool ManagerBase::makeFitTableIPF(Model* model) {
             stateSpaceSize = 1000000;
         fitTable1 = new Table(keysize, stateSpaceSize);
     }
-    if (!fitTable2) {
-        if (stateSpaceSize > 1000000)
-            stateSpaceSize = 1000000;
-        fitTable2 = new Table(keysize, stateSpaceSize);
-    }
-    if (!projTable) {
-        if (stateSpaceSize > 1000000)
-            stateSpaceSize = 1000000;
-        projTable = new Table(keysize, stateSpaceSize);
-    }
     fitTable1->reset(keysize);
-    fitTable2->reset(keysize);
-    projTable->reset(keysize);
     KeySegment *key = new KeySegment[keysize];
     int k;
     double error = 0;
@@ -1534,8 +1727,6 @@ bool ManagerBase::makeFitTableIPF(Model* model) {
             expsize = newexpsize;
         }
     }
-    makeOrthoExpansion(rels[startRel], fitTable1);
-
     // configurable fitting parameters:  convergence error. This is approximately in units of samples.
     // if initial data was probabilities, an artificial scale of 1000 is used.
     double delta2;
@@ -1549,6 +1740,31 @@ bool ManagerBase::makeFitTableIPF(Model* model) {
     if (hasLoops(model) || (model->isStateBased() && (model->getRelationCount() > 1))) {
         getOptionFloat("ipf-maxit", NULL, &maxiter);
     }
+
+    // Directed variable-based models: iterate on the projection onto the model's own variables.
+    if (makeFitTableProjected(model, rels, relCount, startRel, delta2, maxiter)) {
+        delete[] key;
+        delete[] rels;
+        delete[] tables;
+        delete[] segments;
+        return true;
+    }
+
+    // Everything else: iterate over the full table, as before.
+    if (!fitTable2) {
+        if (stateSpaceSize > 1000000)
+            stateSpaceSize = 1000000;
+        fitTable2 = new Table(keysize, stateSpaceSize);
+    }
+    if (!projTable) {
+        if (stateSpaceSize > 1000000)
+            stateSpaceSize = 1000000;
+        projTable = new Table(keysize, stateSpaceSize);
+    }
+    fitTable1->reset(keysize);
+    fitTable2->reset(keysize);
+    projTable->reset(keysize);
+    makeOrthoExpansion(rels[startRel], fitTable1);
 
     int iter, r;
     long long i, j;

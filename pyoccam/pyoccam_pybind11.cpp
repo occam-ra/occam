@@ -276,6 +276,15 @@ public:
     void set_debug_mode(bool debug) {
         debug_mode = debug;
     }
+
+    // false = fit every model over the full table (the code before the projected fit), to compare results
+    void set_projected_fit(bool on) {
+        ManagerBase::setProjectedFit(on);
+    }
+
+    bool get_projected_fit() {
+        return ManagerBase::getProjectedFit();
+    }
     
     // Fit configuration
     void set_calc_expected_dv(bool calc) {
@@ -1018,6 +1027,10 @@ PYBIND11_MODULE(_pyoccam, m) {
              "Set search algorithm type")
         .def("set_debug_mode", &PyVBMManager::set_debug_mode,
              "Enable/disable debug mode")
+        .def("set_projected_fit", &PyVBMManager::set_projected_fit,
+             "False = fit every model over the full table, as before the projected fit (for comparing results)")
+        .def("get_projected_fit", &PyVBMManager::get_projected_fit,
+             "True if directed variable-based models are fitted on the projection onto their own variables")
         
         // Fit configuration
         .def("set_calc_expected_dv", &PyVBMManager::set_calc_expected_dv,
