@@ -866,7 +866,8 @@ void VBMManager::computePercentCorrect(Model *model) {
         delete predTestTable;
     }
     delete maxTable;
-    delete predModelTable, predInputTable;
+    delete predModelTable;
+    delete predInputTable;
 }
 
 void VBMManager::setFilter(const char *attrname, double attrvalue, RelOp op) {

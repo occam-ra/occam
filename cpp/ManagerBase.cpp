@@ -512,6 +512,7 @@ bool ManagerBase::makeMaxProjection(Table *qt, Table *maxpt, Table *inputData, R
     maxpt->sort();
     delete[] key;
     delete maxqt;
+    delete dvt;
     return true;
 }
 
