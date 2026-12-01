@@ -1,0 +1,22 @@
+--- a/cpp/ManagerBase.cpp
++++ b/cpp/ManagerBase.cpp
+@@ -512,6 +512,7 @@
+     maxpt->sort();
+     delete[] key;
+     delete maxqt;
++    delete dvt;
+     return true;
+ }
+ 
+--- a/cpp/VBMManager.cpp
++++ b/cpp/VBMManager.cpp
+@@ -866,7 +866,8 @@
+         delete predTestTable;
+     }
+     delete maxTable;
+-    delete predModelTable, predInputTable;
++    delete predModelTable;
++    delete predInputTable;
+ }
+ 
+ void VBMManager::setFilter(const char *attrname, double attrvalue, RelOp op) {

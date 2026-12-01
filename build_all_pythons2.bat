@@ -29,13 +29,7 @@ mkdir temp_excluded 2>nul
 
 REM Move unwanted files out (preserve demo files and data files)
 echo   Moving test/debug files to temp storage...
-for %%f in (pyoccam\*.py) do (
-    if not "%%~nxf"=="__init__.py" (
-        if not "%%~nxf"=="pyoccam_demo.py" (
-            move "%%f" temp_excluded\ >nul 2>&1
-        )
-    )
-)
+move pyoccam\test*.py temp_excluded\ >nul 2>&1
 
 REM Move notebooks (except demo)
 for %%f in (pyoccam\*.ipynb) do (

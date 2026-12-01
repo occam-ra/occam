@@ -26,7 +26,7 @@ from pathlib import Path
 from pyoccam.analyze_fit import FitReportAnalyzer
 from pyoccam import ocGraph
 
-__version__ = '0.9.5'  # Fix help() f-string bug, clean up packaging
+__version__ = '0.9.6'  # Search speedup (projected IPF fit), leak fixes, hypergraph
 
 
 def _safe_log(msg):

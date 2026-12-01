@@ -69,7 +69,7 @@ ext_modules = [
 
 setup(
     name='pyoccam',
-    version='0.9.5',
+    version='0.9.6',
     author='David Percy',
     author_email='percyd@pdx.edu',
     description='OCCAM Reconstructability Analysis Tools',

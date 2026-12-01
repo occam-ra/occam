@@ -1,0 +1,50 @@
+--- a/pyoccam/pyoccam_pybind11.cpp
++++ b/pyoccam/pyoccam_pybind11.cpp
+@@ -86,16 +86,21 @@
+         delete[] argv;
+     }
+     
+-    void computeModelStatistics(Model* model, Model* refModel) {
+-        // Compute fit table first
+-        manager.makeFitTable(model);
++    // percentCorrect = false leaves out %C(Data), %cover, %C(Test) and %miss.  The search uses this for the
++    // models it generates, and computes them only for the models it keeps (as ocutils.py's doSearch does):
++    // they are the only ones in the report, and computePercentCorrect() is a full fit of the model.
++    void computeModelStatistics(Model* model, Model* refModel, bool percentCorrect = true) {
++        // No makeFitTable() call here: computeH() (models with loops) and computePercentCorrect() each
++        // make the fit table themselves, so a call here fitted every model one more time for nothing.
+         
+         // Let OCCAM compute all statistics - following ocutils.py's doAllComputations pattern
+         manager.computeL2Statistics(model);
+         // computeDFStatistics doesn't exist - that was the bug!
+         manager.computeDependentStatistics(model);
+         manager.computeInformationStatistics(model);
+-        manager.computePercentCorrect(model);
++        if (percentCorrect) {
++            manager.computePercentCorrect(model);
++        }
+         
+         // ADD: If test data exists, compute test statistics
+         if (manager.getTestData()) {
+@@ -375,8 +380,9 @@
+                     child->setProgenitor(parent);
+                     child->setAttribute("level", (double)level);
+                     
+-                    // Compute statistics
+-                    computeModelStatistics(child, refModel);
++                    // Compute statistics (percent correct only for the models kept below,
++                    // unless debug mode wants to print it for every model)
++                    computeModelStatistics(child, refModel, debug_mode);
+                     
+                     // CRITICAL FIX: Calculate incr_alpha_reachable for this child
+                     // A model is "reachable" (per OCCAM manual) if ALL steps from
+@@ -418,6 +424,9 @@
+             
+             for (int i = 0; i < kept_count; i++) {
+                 Model* kept_model = candidates[i];
++                if (!debug_mode) {
++                    manager.computePercentCorrect(kept_model);  // the report shows kept models only
++                }
+                 current_beam.push_back(kept_model);  // Add to beam for next level
+                 kept_models.push_back(kept_model);   // Add to overall kept list
+             }
