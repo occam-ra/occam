@@ -44,7 +44,10 @@ bool ManagerBase::initFromCommandLine(int argc, char **argv) {
         if (fd == NULL) {
             printf("ERROR: couldn't open %s\n", fname);
             return false;
-        } else if ((dataLines = ocReadFile(fd, options, &input, &test, &vars)) == 0) {
+        }
+        dataLines = ocReadFile(fd, options, &input, &test, &vars);
+        fclose(fd);     // the file was left open: on Windows it could not be deleted or renamed while Python ran
+        if (dataLines == 0) {
             printf("ERROR: ocReadFile() failed for %s\n", fname);
             return false;
         }
