@@ -879,6 +879,35 @@ public:
         }
         return result;
     }
+
+    // Returns list of (full_name, abbrev) pairs — used for hypergraph generation
+    std::vector<std::pair<std::string, std::string>> get_variable_names_and_abbrevs() {
+        std::vector<std::pair<std::string, std::string>> result;
+        VariableList* varList = manager.getVariableList();
+        if (varList) {
+            int count = varList->getVarCount();
+            for (int i = 0; i < count; i++) {
+                Variable* var = varList->getVariable(i);
+                if (var) {
+                    result.push_back({std::string(var->name), std::string(var->abbrev)});
+                }
+            }
+        }
+        return result;
+    }
+
+    // Returns the abbreviation of the DV variable (empty string if undirected)
+    std::string get_dv_abbrev() {
+        VariableList* varList = manager.getVariableList();
+        if (varList) {
+            int dvIdx = varList->getDV();
+            if (dvIdx >= 0) {
+                Variable* var = varList->getVariable(dvIdx);
+                if (var) return std::string(var->abbrev);
+            }
+        }
+        return "";
+    }
     
     std::string get_basic_statistics() {
         std::ostringstream stats;
@@ -1027,6 +1056,10 @@ PYBIND11_MODULE(_pyoccam, m) {
         // Information getters
         .def("get_variable_list", &PyVBMManager::get_variable_list,
              "Get list of variable names")
+        .def("get_variable_names_and_abbrevs", &PyVBMManager::get_variable_names_and_abbrevs,
+             "Get list of (full_name, abbrev) pairs for all variables — used for hypergraph")
+        .def("get_dv_abbrev", &PyVBMManager::get_dv_abbrev,
+             "Get abbreviation of the dependent variable (empty string if undirected)")
         .def("get_basic_statistics", &PyVBMManager::get_basic_statistics,
              "Get basic statistics as string")
         .def("get_sample_size", &PyVBMManager::get_sample_size,

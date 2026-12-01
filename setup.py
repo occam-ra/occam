@@ -82,6 +82,7 @@ setup(
     package_data={
         'pyoccam': [
             'README.md',
+            'ocGraph.py',
             'dementia05.txt',
             'landslides.txt',
             'landslides_lookups.csv',
@@ -96,6 +97,7 @@ setup(
             '*.pyd',
         ],
     },
+    install_requires=[],  # igraph optional: pip install igraph (for hypergraph support)
     include_package_data=True,
     python_requires='>=3.9',
     classifiers=[

@@ -15,16 +15,27 @@ except ImportError:
         import _pyoccam
         from _pyoccam import *
     except ImportError as e:
-        print(f"ERROR: Could not import pyoccam extension: {e}")
-        print("Make sure the extension is built with: python setup.py build_ext --compiler=mingw32 --inplace")
+        import sys as _sys
+        _sys.stderr.write(f"ERROR: Could not import pyoccam extension: {e}\n")
+        _sys.stderr.write("Make sure the extension is built with: python setup.py build_ext --compiler=mingw32 --inplace\n")
         raise
 
 import os
 import csv
 from pathlib import Path
 from pyoccam.analyze_fit import FitReportAnalyzer
+from pyoccam import ocGraph
 
 __version__ = '0.9.5'  # Fix help() f-string bug, clean up packaging
+
+
+def _safe_log(msg):
+    """Write to stderr if available; silently skip if None (QGIS Processing context)."""
+    import sys
+    if sys.stderr is not None:
+        sys.stderr.write(msg)
+    elif sys.stdout is not None:
+        sys.stdout.write(msg)
 
 # Get the package directory
 PACKAGE_DIR = Path(__file__).parent
@@ -32,10 +43,8 @@ PACKAGE_DIR = Path(__file__).parent
 # Verify the extension loaded properly
 try:
     _ = VBMManager
-    print(f"PyOccam {__version__} loaded successfully")
 except NameError:
-    print(f"ERROR: VBMManager not loaded from extension")
-    print("Available names:", dir())
+    _safe_log("ERROR: VBMManager not loaded from extension\n")
     raise
 
 # ==================================
@@ -176,7 +185,7 @@ Sample size: 424 subjects
 Features: APOE, Gender, Education, Age, and genetic markers
 Target: CaseControl (0=control, 1=case)"""
     
-    print(f"[OK] Loaded dementia: {data.n_samples} samples, {data.n_features} features")
+    _safe_log(f"PyOccam loaded dementia: {data.n_samples} samples, {data.n_features} features\n")
     return data
 
 def load_landslides():
@@ -212,9 +221,9 @@ def load_landslides():
     lookups_file = PACKAGE_DIR / "landslides_lookups.csv"
     if lookups_file.exists():
         data.lookups = load_lookups(lookups_file)
-        print(f"[OK] Loaded landslides: {data.n_samples} samples, {data.n_features} features, {len(data.lookups)} lookup tables")
+        _safe_log(f"PyOccam loaded landslides: {data.n_samples} samples, {data.n_features} features, {len(data.lookups)} lookup tables\n")
     else:
-        print(f"[OK] Loaded landslides: {data.n_samples} samples, {data.n_features} features (no lookup tables)")
+        _safe_log(f"PyOccam loaded landslides: {data.n_samples} samples, {data.n_features} features (no lookup tables)\n")
     return data
 
 def load_data(filename):
@@ -237,7 +246,7 @@ def load_data(filename):
         raise FileNotFoundError(f"Data file not found: {filename}")
     
     data = OccamData(filename)
-    print(f"[OK] Loaded {os.path.basename(filename)}: {data.n_samples} samples")
+    _safe_log(f"PyOccam loaded {os.path.basename(filename)}: {data.n_samples} samples\n")
     return data
 
 # ==================================
@@ -726,5 +735,77 @@ def make_occam_input_from_csv(csv_filename, output_filename=None, max_cardinalit
 csv_to_occam = make_occam_input_from_csv
 
 
-# Welcome message
-print(f"PyOccam {__version__} loaded. Type pyoccam.help() for usage.")
+# ==================================
+# HYPERGRAPH
+# ==================================
+
+def generate_hypergraph(manager, model_name, hide_iv=True, hide_dv=False,
+                        full_var_names=False, all_higher_order=False):
+    """
+    Generate an igraph hypergraph for an OCCAM model.
+
+    Requires: pip install igraph
+
+    Args:
+        manager:          VBMManager instance (after loading data)
+        model_name:       Model string e.g. "IV:AZ:BZ" or "IV:ABZ:CZ"
+        hide_iv:          Omit IV/IVI variables not in any component (default True)
+        hide_dv:          Omit the DV node from the graph (default False)
+        full_var_names:   Label nodes with full names instead of abbreviations
+        all_higher_order: Always use hyperedge nodes, even for dyadic relations
+
+    Returns:
+        igraph.Graph object
+
+    Example:
+        data = pyoccam.load_dementia()
+        manager = data.manager
+        manager.generate_search_report("full-up", 7, 3)
+        best = manager.get_best_model_by_bic()
+        graph = pyoccam.generate_hypergraph(manager, best)
+        svg = pyoccam.plot_hypergraph(graph)
+        with open("model.svg", "w") as f:
+            f.write(svg)
+    """
+    varlist = manager.get_variable_names_and_abbrevs()  # [(full_name, abbrev), ...]
+    dv_abbrev = manager.get_dv_abbrev()                 # e.g. "Z", or "" if undirected
+    return ocGraph.generate(
+        model_name, varlist,
+        hide_iv=hide_iv, hide_dv=hide_dv, dv_name=dv_abbrev,
+        full_var_names=full_var_names, all_higher_order=all_higher_order
+    )
+
+
+def plot_hypergraph(graph, layout="fr", width=640, height=480,
+                   font_size=14, node_size=40):
+    """
+    Render a hypergraph as an SVG string.
+
+    Requires: pip install igraph
+
+    Args:
+        graph:     igraph.Graph from generate_hypergraph()
+        layout:    "fr" (Fruchterman-Reingold, default), "kk" (Kamada-Kawai),
+                   "rt" (Reingold-Tilford), "sugiyama"
+        width:     Image width in pixels
+        height:    Image height in pixels
+        font_size: Label font size
+        node_size: Base node size
+
+    Returns:
+        SVG string — write to a .svg file or display inline in a notebook
+
+    Example:
+        graph = pyoccam.generate_hypergraph(manager, "IV:AZ:BZ")
+        svg = pyoccam.plot_hypergraph(graph, layout="kk")
+        with open("model.svg", "w") as f:
+            f.write(svg)
+    """
+    return ocGraph.plot_graph(graph, layout=layout, width=width, height=height,
+                              font_size=font_size, node_size=node_size)
+
+
+# Welcome message — guard for None streams (QGIS Processing nulls both stdout and stderr)
+import sys as _sys
+if _sys.stderr is not None:
+    _sys.stderr.write(f"PyOccam {__version__} loaded. Type pyoccam.help() for usage.\n")
